@@ -1,0 +1,7 @@
+flask
+tensorflow
+numpy
+pandas
+scikit-learn
+gunicorn
+mealpy==3.0.1
