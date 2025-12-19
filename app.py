@@ -1,40 +1,54 @@
 from flask import Flask, request, jsonify
 import pickle
 import pandas as pd
-from tensorflow.keras.models import load_model
 import numpy as np
+from tensorflow.keras.models import load_model
+import os
+import traceback
 
 app = Flask(__name__)
 
 # =========================
-# Load model & scaler
+# 1. Load model & scaler
 # =========================
-with open("scaler_X.pkl", "rb") as f:
-    scaler_X = pickle.load(f)
+try:
+    with open("scaler_X.pkl", "rb") as f:
+        scaler_X = pickle.load(f)
 
-with open("scaler_y.pkl", "rb") as f:
-    scaler_y = pickle.load(f)
+    with open("scaler_y.pkl", "rb") as f:
+        scaler_y = pickle.load(f)
 
-with open("category_maps.pkl", "rb") as f:
-    category_maps = pickle.load(f)
+    with open("category_maps.pkl", "rb") as f:
+        category_maps = pickle.load(f)
 
-model = load_model("final_model_alo1.h5", compile=False)
-feature_order = scaler_X.feature_names_in_
+    model = load_model("final_model_alo1.h5", compile=False)
+    feature_order = scaler_X.feature_names_in_
+
+    print("✅ Model và scaler load thành công")
+
+except Exception as e:
+    print("❌ Lỗi khi load model hoặc scaler:", e)
+    traceback.print_exc()
 
 # =========================
-# API GET test server
+# 2. GET test server
 # =========================
 @app.route("/", methods=["GET"])
 def home():
     return jsonify({"message": "Server is running!"})
 
 # =========================
-# API POST predict
+# 3. POST predict với log chi tiết
 # =========================
 @app.route("/predict", methods=["POST"])
 def predict():
     try:
-        input_data = request.json
+        if not request.is_json:
+            return jsonify({"error": "Request phải là JSON với Content-Type: application/json"}), 400
+
+        input_data = request.get_json()
+        print("📥 Dữ liệu nhận được:", input_data)
+
         df = pd.DataFrame([input_data])
 
         # Tạo các feature phụ
@@ -47,23 +61,34 @@ def predict():
         # Encode categorical
         for col, mapping in category_maps.items():
             if col in df.columns:
-                value = df[col].iloc[0].strip()
+                value = str(df[col].iloc[0]).strip()
                 if value not in mapping:
+                    print(f"❌ Giá trị '{value}' chưa từng xuất hiện khi train ({col})")
                     return jsonify({"error": f"Giá trị '{value}' chưa từng xuất hiện khi train ({col})"}), 400
                 df[col] = mapping[value]
+
+        # Kiểm tra kiểu dữ liệu
+        if any(df.dtypes == "object"):
+            print("❌ Còn cột object chưa encode:", df.dtypes[df.dtypes == "object"].index.tolist())
+            return jsonify({"error": "Còn cột object chưa encode"}), 400
 
         X_input = df[feature_order].values.astype(float)
         X_scaled = scaler_X.transform(X_input)
         y_scaled = model.predict(X_scaled)
         y_pred = scaler_y.inverse_transform(y_scaled)
 
+        print("✅ Dự đoán thành công:", y_pred[0][0])
+
         return jsonify({"predicted_score": round(float(y_pred[0][0]), 2)})
 
     except Exception as e:
+        print("❌ Lỗi khi predict:", e)
+        traceback.print_exc()
         return jsonify({"error": str(e)}), 500
 
 # =========================
-# Run server
+# 4. Run server trên Render
 # =========================
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
+    port = int(os.environ.get("PORT", 5000))  # Render yêu cầu dùng biến PORT
+    app.run(host="0.0.0.0", port=port)
